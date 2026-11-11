@@ -11,6 +11,7 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Cli\CliPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Http\HttpPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Worker\WorkerPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
+use AlfacodeTeam\PhpServicePlatform\Kernel\Routing\Labels\AuditLabelSink;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Security\Identity;
 use Plugins\Audit\API\Contracts\AuditReaderContract;
 use Plugins\Audit\API\Contracts\AuditSearchContract;
@@ -19,6 +20,7 @@ use Plugins\Audit\Application\Ports\AuditWriter;
 use Plugins\Audit\Application\Services\AuditService;
 use Plugins\Audit\Infrastructure\Persistence\AuditLogRepository;
 use Plugins\Audit\Infrastructure\Persistence\AuditTrail;
+use Plugins\Audit\Infrastructure\RouteLabelAuditSink;
 
 /**
  * Audit plugin — owns the 'audit.trail' domain and the `audit_log` table.
@@ -101,6 +103,15 @@ final class Provider implements ModuleContract
         // contract so AuditReaderContract implementers are unaffected).
         $container->bind(AuditSearchContract::class, static fn (ModuleContainer $c): AuditSearchContract =>
             new AuditLogRepository($c->make(DatabasePort::class)));
+
+        // Sink for a route's declarative `audit` label. PUBLIC `bind()` is
+        // load-bearing: the kernel's label stage resolves it from OUTSIDE this
+        // module's scope, so a `bindInternal()` here would be treated as
+        // "nothing bound" and every labelled route would silently record
+        // nothing. A route using the label must also name `audit.trail` in its
+        // requires[], or the binding does not exist for that request.
+        $container->bind(AuditLabelSink::class, static fn (ModuleContainer $c): AuditLabelSink =>
+            new RouteLabelAuditSink($c->make(AuditServiceContract::class)));
     }
 
     public function boot(HttpPipeline $http, CliPipeline $cli, WorkerPipeline $worker, EventBus $events): void

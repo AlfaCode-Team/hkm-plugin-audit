@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.0 — 2026-11-11
+
+### Added
+
+- **A sink for a route's declarative `audit` label.** The kernel can compile an
+  `audit` name from a route's declaration and hand it to whatever is bound to
+  `Kernel\Routing\Labels\AuditLabelSink`; this plugin now binds one, so a
+  route records an audit entry without the handler carrying any code for it.
+
+  `RouteLabelAuditSink` is deliberately thin: it forwards only the action and
+  the meta, because `AuditServiceContract::record()` already fills the actor,
+  tenant and IP when they are null, and redacts `$meta` before any sink sees
+  it. Deriving an actor here would mean re-deriving one the service already
+  knows, and getting that wrong misattributes an audit row.
+
+  The binding is PUBLIC (`bind()`, not `bindInternal()`) because the kernel's
+  label stage resolves it from outside this module's scope; an internal binding
+  reads to the kernel as "nothing bound" and the label would silently record
+  nothing. A route using the label must also name `audit.trail` in its
+  `requires[]`, or the binding does not exist for that request.
+
+### Changed
+
+- **Requires kernel `^1.21.0`** (was `^1.19.0`), which is where `AuditLabelSink`
+  is defined.
+- **`exposes[]` entries are now fully-qualified class names.** They were bare
+  names (`AuditServiceContract`), and `module.json` is the source of truth the
+  kernel reads, so a consumer resolving by class-string had a manifest that
+  disagreed with the Provider. This also clears four `ground check --strict`
+  warnings; the plugin is now 0 errors, 0 warnings, 0 notes.
+
 ## 1.2.0 — 2026-10-16
 
 ### Changed
