@@ -1,5 +1,67 @@
 # Changelog
 
+## 1.4.0 — 2026-11-30
+
+### Added
+
+- **`audit_log` in the CENTRAL database.** `AuditTrail` takes the REQUEST's
+  `DatabasePort` — deliberately, so a tenant-routed request writes that
+  tenant's own trail — but this plugin shipped the table in
+  `database/tenant-template/` only. A request that is NOT tenant-routed
+  therefore wrote a table that no migration created, on every deployment with a
+  control plane.
+
+  It is not a corner case: a control plane is where the actions most worth
+  auditing happen, and three shipped plugins record on it — Tenancy
+  (`MembershipService` pins the central connection through
+  `$manager->default()`), User (`Infrastructure/Audit/AuditLogger`), and
+  PlatformTasks, which holds no tables of its own, so `requires:
+  ["audit.trail"]` is the only record that a task ran at all.
+
+  Nothing showed it, which is why it lasted. `AuditService::record()` is
+  best-effort by policy — an audit write must never break the action it records
+  — so the `RepositoryException` was caught and the JSON log line stood in. The
+  request returned 200 and the error log stayed empty. Measured on a deployment
+  with a central plane: every page green, every write green, and
+  `select count(*) from audit_log` not answerable, because the table was
+  absent. A reader (`AuditLogRepository`, `AuditSearchContract`) is the first
+  place it surfaces.
+
+  **The central copy's INDEX NAMES differ from the tenant copy's, and the
+  reason is worse than a name clash.** In SQLite an index name is unique per
+  DATABASE, not per table, and the tenant copy's `uniq_event_id` is already
+  taken centrally by `hkm-plugin-user`'s `user_outbox`. That does not fail:
+  `SQLiteGrammar::compileIndexStatements()` emits
+  `CREATE UNIQUE INDEX IF NOT EXISTS`, the index on the OTHER table satisfies
+  it, the statement is skipped, and the run reports success with the constraint
+  absent. Measured, running the tenant copy centrally beside the User plugin:
+
+  ```
+  applied: + 2026_06_22_000005_create_audit_log_table      ← green
+  .schema audit_log → idx_tenant_time, idx_user_time, idx_action_time
+                      and no unique index at all
+  insert ('dup','a'); insert ('dup','b'); count where event_id='dup' → 2
+  ```
+
+  With the names shipped here, on the same shape of database:
+
+  ```
+  insert ('probe-dup','x') → ok
+  insert ('probe-dup','y') → UNIQUE constraint failed: audit_log.event_id
+  ```
+
+  So the two files are NOT interchangeable, and copying either over the other
+  announces nothing — in one direction it removes a uniqueness invariant from
+  the central trail while every migration stays green. `MigrationParityTest`
+  refuses that copy. No query in this plugin names an index. MySQL scopes index
+  names per table and PostgreSQL inlines UNIQUE into CREATE TABLE, so neither
+  is affected, which is why this surfaced only on SQLite.
+
+  The central migration is `hasTable`-guarded, so a project that mirrored this
+  table in its own `database/migrations/` to close the gap keeps a green deploy
+  and can delete the mirror afterwards with no window in which neither creates
+  it.
+
 ## 1.3.0 — 2026-11-11
 
 ### Added
